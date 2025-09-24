@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Voice Bot - Call Initiator</title>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+
+        .container {
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(10px);
+            border-radius: 20px;
+            padding: 40px;
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.1);
+            max-width: 450px;
+            width: 100%;
+            text-align: center;
+        }
+
+        .header {
+            margin-bottom: 30px;
+        }
+
+        .header h1 {
+            color: #333;
+            font-size: 2.5rem;
+            margin-bottom: 10px;
+            font-weight: 700;
+        }
+
+        .header p {
+            color: #666;
+            font-size: 1.1rem;
+        }
+
+        .phone-icon {
+            font-size: 4rem;
+            color: #667eea;
+            margin-bottom: 20px;
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.05); }
+            100% { transform: scale(1); }
+        }
+
+        .form-group {
+            margin-bottom: 25px;
+            text-align: left;
+        }
+
+        .form-group label {
+            display: block;
+            margin-bottom: 8px;
+            color: #333;
+            font-weight: 600;
+            font-size: 1rem;
+        }
+
+        .input-wrapper {
+            position: relative;
+        }
+
+        .phone-input {
+            width: 100%;
+            padding: 15px 20px 15px 50px;
+            border: 2px solid #e1e5e9;
+            border-radius: 12px;
+            font-size: 1.1rem;
+            transition: all 0.3s ease;
+            background: #f8f9fa;
+        }
+
+        .phone-input:focus {
+            outline: none;
+            border-color: #667eea;
+            background: #fff;
+            box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+        }
+
+        .input-icon {
+            position: absolute;
+            left: 18px;
+            top: 50%;
+            transform: translateY(-50%);
+            color: #667eea;
+            font-size: 1.2rem;
+        }
+
+        .call-button {
+            width: 100%;
+            padding: 18px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 12px;
+            font-size: 1.2rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .call-button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 25px rgba(102, 126, 234, 0.3);
+        }
+
+        .call-button:active {
+            transform: translateY(0);
+        }
+
+        .call-button:disabled {
+            opacity: 0.7;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .loading-spinner {
+            width: 20px;
+            height: 20px;
+            border: 2px solid transparent;
+            border-top: 2px solid white;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            display: none;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        .status-message {
+            margin-top: 20px;
+            padding: 15px;
+            border-radius: 10px;
+            font-weight: 500;
+            display: none;
+        }
+
+        .status-success {
+            background: rgba(34, 197, 94, 0.1);
+            color: #16a34a;
+            border: 1px solid rgba(34, 197, 94, 0.2);
+        }
+
+        .status-error {
+            background: rgba(239, 68, 68, 0.1);
+            color: #dc2626;
+            border: 1px solid rgba(239, 68, 68, 0.2);
+        }
+
+        .status-info {
+            background: rgba(59, 130, 246, 0.1);
+            color: #2563eb;
+            border: 1px solid rgba(59, 130, 246, 0.2);
+        }
+
+        .examples {
+            margin-top: 20px;
+            text-align: left;
+        }
+
+        .examples h3 {
+            color: #333;
+            font-size: 1rem;
+            margin-bottom: 10px;
+        }
+
+        .examples ul {
+            list-style: none;
+            color: #666;
+            font-size: 0.9rem;
+        }
+
+        .examples li {
+            margin-bottom: 5px;
+            padding-left: 20px;
+            position: relative;
+        }
+
+        .examples li:before {
+            content: "•";
+            color: #667eea;
+            position: absolute;
+            left: 0;
+        }
+
+        @media (max-width: 480px) {
+            .container {
+                padding: 30px 20px;
+            }
+            
+            .header h1 {
+                font-size: 2rem;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <i class="fas fa-phone phone-icon"></i>
+            <h1>Voice Bot</h1>
+            <p>Enter a phone number to initiate a call</p>
+        </div>
+
+        <form id="callForm">
+            <div class="form-group">
+                <label for="phoneNumber">Phone Number</label>
+                <div class="input-wrapper">
+                    <i class="fas fa-phone input-icon"></i>
+                    <input 
+                        type="tel" 
+                        id="phoneNumber" 
+                        class="phone-input" 
+                        placeholder="Enter phone number to call (e.g., +1234567890)"
+                        required
+                        autocomplete="tel"
+                    >
+                </div>
+            </div>
+
+            <button type="submit" class="call-button" id="callButton">
+                <i class="fas fa-phone-alt" id="callIcon"></i>
+                <div class="loading-spinner" id="loadingSpinner"></div>
+                <span id="buttonText">Initiate Call</span>
+            </button>
+        </form>
+
+        <div id="statusMessage" class="status-message"></div>
+
+        <div class="examples">
+            <h3>Example formats:</h3>
+            <ul>
+                <li>+1234567890 (with country code)</li>
+                <li>+91 98765 43210 (India)</li>
+                <li>+44 20 7946 0958 (UK)</li>
+            </ul>
+        </div>
+    </div>
+
+    <script>
+        // Configuration
+        const BACKEND_URL = 'http://localhost:8000';
+        
+        const form = document.getElementById('callForm');
+        const phoneInput = document.getElementById('phoneNumber');
+        const callButton = document.getElementById('callButton');
+        const callIcon = document.getElementById('callIcon');
+        const loadingSpinner = document.getElementById('loadingSpinner');
+        const buttonText = document.getElementById('buttonText');
+        const statusMessage = document.getElementById('statusMessage');
+
+        // Phone number validation
+        function validatePhoneNumber(phone) {
+            // Remove all non-digit characters except +
+            const cleanPhone = phone.replace(/[^\d+]/g, '');
+            
+            // Basic validation: should start with + and have 7-15 digits
+            const phoneRegex = /^\+\d{7,15}$/;
+            return phoneRegex.test(cleanPhone);
+        }
+
+        // Format phone number as user types
+        phoneInput.addEventListener('input', function(e) {
+            let value = e.target.value;
+            
+            // Remove invalid characters
+            value = value.replace(/[^\d+\s\-\(\)]/g, '');
+            
+            // Ensure + is only at the beginning
+            if (value.includes('+') && !value.startsWith('+')) {
+                value = value.replace(/\+/g, '');
+            }
+            
+            e.target.value = value;
+            
+            // Clear previous status messages when user starts typing
+            hideStatusMessage();
+        });
+
+        // Show status message
+        function showStatusMessage(message, type) {
+            statusMessage.textContent = message;
+            statusMessage.className = `status-message status-${type}`;
+            statusMessage.style.display = 'block';
+        }
+
+        // Hide status message
+        function hideStatusMessage() {
+            statusMessage.style.display = 'none';
+        }
+
+        // Set loading state
+        function setLoadingState(loading) {
+            if (loading) {
+                callButton.disabled = true;
+                callIcon.style.display = 'none';
+                loadingSpinner.style.display = 'block';
+                buttonText.textContent = 'Initiating Call...';
+            } else {
+                callButton.disabled = false;
+                callIcon.style.display = 'block';
+                loadingSpinner.style.display = 'none';
+                buttonText.textContent = 'Initiate Call';
+            }
+        }
+
+        // Handle form submission
+        form.addEventListener('submit', async function(e) {
+            e.preventDefault();
+            
+            const phoneNumber = phoneInput.value.trim();
+            
+            // Validate phone number
+            if (!phoneNumber) {
+                showStatusMessage('Please enter a phone number', 'error');
+                return;
+            }
+            
+            if (!validatePhoneNumber(phoneNumber)) {
+                showStatusMessage('Please enter a valid phone number with country code (e.g., +1234567890)', 'error');
+                return;
+            }
+            
+            // Set loading state
+            setLoadingState(true);
+            hideStatusMessage();
+            
+            try {
+                // Make API call to backend (explicitly specify backend URL)
+                const response = await fetch(`${BACKEND_URL}/make-call`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        to_number: phoneNumber
+                    })
+                });
+                
+                const result = await response.json();
+                
+                if (result.success) {
+                    showStatusMessage(
+                        `Call initiated successfully to ${phoneNumber}! Call SID: ${result.call_sid}`, 
+                        'success'
+                    );
+                    // Clear the input after successful call
+                    phoneInput.value = '';
+                } else {
+                    showStatusMessage(
+                        `Failed to initiate call: ${result.error || 'Unknown error'}`, 
+                        'error'
+                    );
+                }
+            } catch (error) {
+                console.error('Error making call:', error);
+                showStatusMessage(
+                    `Error: Unable to connect to server. Please check if the server is running.`, 
+                    'error'
+                );
+            } finally {
+                setLoadingState(false);
+            }
+        });
+
+        // Add some interactive feedback
+        phoneInput.addEventListener('focus', function() {
+            this.parentElement.style.transform = 'scale(1.02)';
+        });
+
+        phoneInput.addEventListener('blur', function() {
+            this.parentElement.style.transform = 'scale(1)';
+        });
+    </script>
+</body>
+</html>
