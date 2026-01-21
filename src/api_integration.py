@@ -3,6 +3,7 @@ import os
 import json
 import base64
 import asyncio
+import re
 from fastapi import FastAPI, WebSocket, Request
 from fastapi.responses import HTMLResponse, FileResponse
 from fastapi.websockets import WebSocketDisconnect
@@ -69,9 +70,9 @@ class HTTPSessionManager:
                 ttl_dns_cache=300
             )
             timeout = aiohttp.ClientTimeout(
-                total=6,
-                connect=2,
-                sock_read=4
+                total=30,
+                connect=10,
+                sock_read=10
             )
             self._session = aiohttp.ClientSession(
                 connector=connector, 
@@ -962,81 +963,154 @@ async def execute_function_call(function_name, arguments):
 
 async def get_azure_openai_response_streaming(messages, websocket=None, stream_sid=None, bot_speaking_flag=None):
     """Get streaming response from Azure OpenAI with real-time TTS."""
-    print("🌊 STREAMING DISABLED - Using optimized non-streaming for now")
+    print("🌊 STREAMING ENABLED - Processing tokens in real-time")
     
     # Check if user is providing their location/city and send instant acknowledgment
     user_message = messages[-1].get('content', '').lower() if messages else ''
     instant_response = None
     
-    # Detect when user is actually providing their location (not just asking about it)
-    # Pattern: "I live in [city]" or "[city] mein rahta hoon" or PIN codes
-    import re
-    
-    # Check for PIN code pattern (6 digits)
+    # Detect when user is actually providing their location
     pin_pattern = r'\b\d{6}\b'
-    
-    # Check for "live in [city]" patterns
     location_providing_patterns = [
-        r'में रहता हूं',
-        r'में रहता हूँ', 
-        r'में रहती हूं',
-        r'में रहती हूँ',
-        r'mein rahta hoon',
-        r'mein rahti hoon',
-        r'live in',
-        r'से हूं',
-        r'से हूँ',
-        r'se hoon',
-        r'का रहने वाला',
-        r'की रहने वाली'
+        r'में रहता हूं', r'में रहता हूँ', r'में रहती हूं', r'में रहती हूँ',
+        r'mein rahta hoon', r'mein rahti hoon', r'live in',
+        r'से हूं', r'से हूँ', r'se hoon', r'का रहने वाला', r'की रहने वाली'
     ]
     
-    # Send acknowledgment only when user is providing their location
     if (re.search(pin_pattern, user_message) or 
         any(re.search(pattern, user_message, re.IGNORECASE) for pattern in location_providing_patterns)):
         instant_response = "कृपया प्रतीक्षा करें, हमारा सिस्टम आपके नजदीकी क्लिनिक का पता लगा रहा है।"
     
     if instant_response and websocket and stream_sid:
         print(f"⚡ LOCATION ACKNOWLEDGMENT: {instant_response}")
-        
         if bot_speaking_flag:
             bot_speaking_flag['speaking'] = True
-        
-        # Send instant response immediately
         await send_ai_response(instant_response, websocket, stream_sid, "hi-IN", None)
-        
-        # Small pause before main response
         await asyncio.sleep(0.5)
+
+    # Prepare Azure OpenAI call
+    headers = {
+        "Content-Type": "application/json",
+        "api-key": AZURE_OPENAI_API_KEY
+    }
     
-    # Get main response
-    response = await get_azure_openai_response(messages)
+    data = {
+        "messages": messages,
+        "max_tokens": 150,
+        "temperature": 0.4,
+        "top_p": 0.7,
+        "stream": True,  # Re-enabled streaming
+        "functions": DR_BATRA_FUNCTIONS,
+        "function_call": "auto"
+    }
     
-    if websocket and stream_sid and response:
-        # Split response into sentences for chunked TTS
-        import re
-        sentences = re.split(r'[।.?!]\s*', response)
-        sentences = [s.strip() for s in sentences if s.strip()]
-        
-        if bot_speaking_flag and not instant_response:  # Only set if not already set by instant response
-            bot_speaking_flag['speaking'] = True
-        
-        print(f"🎵 Chunked TTS: {len(sentences)} sentences")
-        
-        # Send each sentence as separate TTS
-        for i, sentence in enumerate(sentences):
-            if sentence:
-                print(f"🎵 Chunk {i+1}/{len(sentences)}: {sentence[:30]}...")
-                await send_ai_response(sentence + "।", websocket, stream_sid, "hi-IN", None)
-                
-                # Small delay between chunks for natural flow
-                if i < len(sentences) - 1:
-                    await asyncio.sleep(0.2)
-        
-        if bot_speaking_flag:
-            await asyncio.sleep(0.5)
-            bot_speaking_flag['speaking'] = False
+    url = f"{AZURE_OPENAI_ENDPOINT}openai/deployments/{AZURE_OPENAI_DEPLOYMENT}/chat/completions?api-version={OPENAI_API_VERSION}"
+
+    full_content = ""
+    current_sentence = ""
+    function_name = ""
+    function_args_str = ""
+    is_function_call = False
     
-    return response
+    try:
+        session = await http_manager.get_session()
+        async with session.post(url, headers=headers, json=data) as response:
+            if response.status != 200:
+                error_text = await response.text()
+                print(f"❌ Azure OpenAI API Error: {response.status} - {error_text}")
+                return "I'm sorry, I'm experiencing technical difficulties."
+
+            async for line in response.content:
+                line = line.decode('utf-8').strip()
+                if not line or line == "data: [DONE]":
+                    continue
+
+                if line.startswith("data: "):
+                    try:
+                        chunk = json.loads(line[6:])
+                        if not chunk['choices']:
+                            continue
+
+                        delta = chunk['choices'][0].get('delta', {})
+
+                        # Handle content streaming
+                        if 'content' in delta and delta['content']:
+                            content = delta['content']
+                            full_content += content
+                            current_sentence += content
+
+                            # Check for sentence completion (Hindi or English)
+                            if any(punct in content for punct in ['।', '.', '?', '!']):
+                                # Split by punctuation but keep it
+                                parts = re.split(r'([।.?!])', current_sentence)
+                                # Process all complete sentences
+                                while len(parts) >= 2:
+                                    sentence_to_send = parts[0] + parts[1]
+                                    if sentence_to_send.strip() and websocket and stream_sid:
+                                        if bot_speaking_flag:
+                                            bot_speaking_flag['speaking'] = True
+                                        print(f"🎵 Streaming TTS chunk: {sentence_to_send}")
+                                        # Await to ensure sequential audio delivery
+                                        await send_ai_response(sentence_to_send, websocket, stream_sid, "hi-IN", None)
+
+                                    # Remove the processed sentence and its punctuation
+                                    parts = parts[2:]
+
+                                # Remaining part becomes the new current_sentence
+                                current_sentence = "".join(parts)
+
+                        # Handle function call streaming
+                        if 'function_call' in delta:
+                            is_function_call = True
+                            if 'name' in delta['function_call']:
+                                function_name += delta['function_call']['name']
+                            if 'arguments' in delta['function_call']:
+                                function_args_str += delta['function_call']['arguments']
+
+                    except Exception as e:
+                        print(f"❌ Error parsing stream chunk: {e}")
+                        continue
+
+            # Process any remaining content as a final sentence
+            if current_sentence.strip() and websocket and stream_sid:
+                print(f"🎵 Final streaming TTS chunk: {current_sentence}")
+                await send_ai_response(current_sentence, websocket, stream_sid, "hi-IN", None)
+
+            # Handle function call if one was detected
+            if is_function_call:
+                print(f"🔧 Stream detected function call: {function_name}")
+                try:
+                    function_args = json.loads(function_args_str)
+                    function_result = await execute_function_call(function_name, function_args)
+
+                    # Add to conversation history
+                    messages.append({
+                        "role": "assistant",
+                        "content": None,
+                        "function_call": {"name": function_name, "arguments": function_args_str}
+                    })
+                    messages.append({
+                        "role": "function",
+                        "name": function_name,
+                        "content": json.dumps(function_result)
+                    })
+
+                    # Recursively get response after function call
+                    return await get_azure_openai_response_streaming(messages, websocket, stream_sid, bot_speaking_flag)
+                except Exception as e:
+                    print(f"❌ Error processing streaming function call: {e}")
+                    return "I'm having trouble processing that request."
+
+            if bot_speaking_flag:
+                # Small buffer to ensure last chunk finishes playing
+                await asyncio.sleep(0.5)
+                bot_speaking_flag['speaking'] = False
+
+            return full_content
+
+    except Exception as e:
+        print(f"❌ Error in get_azure_openai_response_streaming: {e}")
+        return "I'm sorry, I'm experiencing technical difficulties."
 
 async def get_azure_openai_response(messages):
     """Non-streaming fallback for function calls."""
@@ -1207,7 +1281,6 @@ async def process_user_speech_parallel(user_text, conversation_history, websocke
         user_lower = user_text.lower()
         
         # Pattern 1: PIN code detection
-        import re
         pin_match = re.search(r'\b\d{6}\b', user_text)
         if pin_match and ('pin' in user_lower or 'code' in user_lower or 'area' in user_lower):
             pin_code = pin_match.group()
